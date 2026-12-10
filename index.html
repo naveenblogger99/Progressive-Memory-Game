@@ -50,6 +50,10 @@
     .pi-login-btn { background: linear-gradient(95deg, #e0a86e, #c9854a); border: none; padding: 16px; font-weight: bold; border-radius: 70px; width: 100%; min-height: 56px; font-size: 1.1rem; cursor: pointer; box-shadow: 0 5px 0 #8a541f; color: #fff2e2; display: flex; align-items: center; justify-content: center; gap: 12px; }
     .pi-login-btn:active { transform: translateY(3px); }
     .pi-login-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: 0 5px 0 #a8a29e; background: linear-gradient(95deg,#cbb79a,#b8a07a); }
+    .pi-retry-btn { background: #fff; border: 2px solid #c9854a; color: #8a4a12; padding: 12px 16px; font-weight: 800; border-radius: 70px; width: 100%; min-height: 48px; font-size: 1rem; cursor: pointer; margin-top: 10px; box-shadow: 0 3px 0 #c9854a; }
+    .pi-retry-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #c9854a; }
+    .guest-btn { background: transparent; border: none; color: #7a5a3a; padding: 10px 12px; font-weight: 700; font-size: 0.88rem; cursor: pointer; margin-top: 6px; text-decoration: underline; text-underline-offset: 3px; min-height: 44px; width: 100%; }
+    .guest-btn:active { color: #5a3a1a; }
     .pi-sdk-status { font-size: 0.78rem; line-height: 1.45; margin-top: 10px; padding: 9px 12px; border-radius: 14px; background: #f3ead9; border: 1px solid #d9c49a; color: #6a4a1f; min-height: 36px; display: flex; align-items: center; justify-content: center; text-align: center; }
     .pi-sdk-status.ready { background: #dcebdc; border-color: #7ab87a; color: #1e4d1e; }
     .pi-sdk-status.error { background: #fbe3e0; border-color: #d98a80; color: #7a2118; }
@@ -146,6 +150,8 @@
     <div class="pi-login-area">
       <button id="piLoginBtn" class="pi-login-btn" type="button" disabled aria-describedby="piSdkStatus piErrorMsg">⏳ Loading Pi SDK…</button>
       <div id="piSdkStatus" class="pi-sdk-status loading" role="status" aria-live="polite">⏳ Loading Pi SDK… please wait. Login will be enabled when Pi is ready.</div>
+      <button id="piRetryBtn" class="pi-retry-btn" type="button" style="display:none;">🔄 Retry Pi Login</button>
+      <button id="guestBtn" class="guest-btn" type="button" style="display:none;">👤 Play as Guest (local only)</button>
       <div id="piUserDisplay" style="display:none;" class="pi-username">✅ Logged in as: <span id="piUsernameSpan"></span></div>
     </div>
     <div class="error-msg" id="piErrorMsg" role="alert" aria-live="polite"></div>
@@ -204,9 +210,15 @@
   var piInitialized = false;
   var piInitAttempts = 0;
   var piSdkWaitAttempts = 0;
+  var isGuest = false;
+  var piLoginInProgress = false;
   var PI_INIT_MAX_RETRIES = 3;
-  var PI_SDK_WAIT_MAX = 20; /* 20 × 500ms = 10s max waiting for the script — then a clear error, never an endless loop */
+  var PI_SDK_WAIT_MAX = 10; /* 10 × 500ms = 5s max waiting for the SDK script — then a clear Pi Browser error + Retry, never a silent 10s wait */
+  var PI_SDK_TIMEOUT_MS = 5000;
+  var PI_AUTH_TIMEOUT_MS = 15000;
   var PI_LOGIN_LABEL = "🔐 Sign in with Pi Network";
+  var PI_TIMEOUT_MSG = "Pi login timed out. Please try again inside the Pi Browser app, and check your internet.";
+  var PI_BROWSER_REQUIRED_MSG = "Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.";
 
   var currentLevel = 1, secretSeq = [], playerSeq = [], gameActive = false, levelCompleted = false;
   var timerInterval = null, soundOn = true, isOnline = true;
@@ -233,14 +245,61 @@
   }
   function resetLoginButton(){
     var btn = $("piLoginBtn"); if(!btn) return;
-    btn.disabled = !piInitialized;
-    btn.innerHTML = piInitialized ? PI_LOGIN_LABEL : "🔐 Sign in with Pi Network";
-    if(piInitialized){ btn.disabled = false; }
+    /* Never leave the button stuck disabled or on "Connecting…" — always restore it */
+    btn.disabled = false;
+    btn.style.display = "";
+    btn.innerHTML = PI_LOGIN_LABEL;
+  }
+  function restoreLoginButton(){ resetLoginButton(); }
+  function showRetryButton(){ var b = $("piRetryBtn"); if(b) b.style.display = "block"; }
+  function hideRetryButton(){ var b = $("piRetryBtn"); if(b) b.style.display = "none"; }
+  function showGuestOption(){ var b = $("guestBtn"); if(b) b.style.display = "block"; }
+  function hideGuestOption(){ var b = $("guestBtn"); if(b) b.style.display = "none"; }
+  function showPiUnavailable(errorMessage, statusMessage){
+    if(statusMessage) setPiSdkStatus(statusMessage, "error");
+    if(errorMessage) showPiError(errorMessage);
+    restoreLoginButton();
+    showRetryButton();
+    showGuestOption();
+  }
+  function loadPiSdkScriptDynamically(){
+    window.__piSdkScriptLoaded = false;
+    window.__piSdkScriptError = false;
+    var old = document.querySelector('script[data-pi-sdk-retry]');
+    if(old && old.parentNode) old.parentNode.removeChild(old);
+    var s = document.createElement("script");
+    s.src = "https://sdk.minepi.com/pi-sdk.js";
+    s.setAttribute("data-pi-sdk-retry", "1");
+    s.onload = function(){ window.__piSdkScriptLoaded = true; window.__onPiSdkLoad && window.__onPiSdkLoad(); };
+    s.onerror = function(){ window.__piSdkScriptError = true; window.__onPiSdkError && window.__onPiSdkError(); };
+    document.head.appendChild(s);
+  }
+  function playAsGuest(){
+    isGuest = true;
+    piUser = { uid: "guest_local", username: "Guest" };
+    piLoginInProgress = false;
+    clearPiError();
+    hideRetryButton();
+    hideGuestOption();
+    var btn = $("piLoginBtn"); if(btn) btn.style.display = "none";
+    var retryB = $("piRetryBtn"); if(retryB) retryB.style.display = "none";
+    var guestB = $("guestBtn"); if(guestB) guestB.style.display = "none";
+    $("piUserDisplay").style.display = "flex";
+    $("piUsernameSpan").innerText = "Guest";
+    $("startGameBtn").disabled = false;
+    setPiSdkStatus("👤 Playing as Guest — progress saves locally on this device with username “Guest”.", "ready");
+    updateHomeHighscorePi();
   }
   function friendlyPiError(err){
     var raw = "";
     try { raw = (err && (err.message || err.errorMessage || String(err))) || ""; } catch(e){ raw = ""; }
+    if(raw === "PI_AUTH_TIMEOUT" || (err && err.code === "PI_AUTH_TIMEOUT")){
+      return PI_TIMEOUT_MSG;
+    }
     var low = raw.toLowerCase();
+    if(low.indexOf("timed out") !== -1 || low.indexOf("timeout") !== -1){
+      return PI_TIMEOUT_MSG;
+    }
     if(low.indexOf("cancel") !== -1 || low.indexOf("closed") !== -1 || low.indexOf("dismiss") !== -1){
       return "Login was cancelled. No problem — tap “Sign in with Pi Network” again when you are ready.";
     }
@@ -257,12 +316,26 @@
   }
 
   /* ---------- Pi SDK init: only when Pi is defined, bounded retries ---------- */
-  function initPiSDK(){
+  function initPiSDK(isRetry){
     var btn = $("piLoginBtn");
-    if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Loading Pi SDK…"; }
+    if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Loading Pi SDK…"; btn.style.display = ""; }
+    hideRetryButton();
+    if(!isRetry) hideGuestOption();
+    clearPiError();
     setPiSdkStatus("⏳ Loading Pi SDK… please wait. Login will be enabled when Pi is ready.", "loading");
     piSdkWaitAttempts = 0; piInitAttempts = 0;
+    piInitialized = false;
+    if(isRetry && typeof Pi === "undefined"){
+      /* The script never loaded (or failed) — actually reload it instead of just polling again */
+      try { loadPiSdkScriptDynamically(); } catch(e){}
+    }
     waitForPiSdk();
+  }
+  function handlePiRetry(){
+    clearPiError();
+    hideRetryButton();
+    hideGuestOption();
+    initPiSDK(true);
   }
   function waitForPiSdk(){
     if(typeof Pi !== "undefined" && Pi && typeof Pi.init === "function"){
@@ -270,16 +343,12 @@
       return;
     }
     if(window.__piSdkScriptError){
-      setPiSdkStatus("❌ Pi SDK failed to load. Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.", "error");
-      clearPiError();
-      if($("piLoginBtn")){ $("piLoginBtn").disabled = true; $("piLoginBtn").innerHTML = PI_LOGIN_LABEL; }
+      showPiUnavailable(PI_BROWSER_REQUIRED_MSG, "❌ Pi SDK failed to load. " + PI_BROWSER_REQUIRED_MSG);
       return;
     }
     piSdkWaitAttempts++;
     if(piSdkWaitAttempts >= PI_SDK_WAIT_MAX){
-      setPiSdkStatus("❌ Pi SDK did not load in time. Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.", "error");
-      clearPiError();
-      if($("piLoginBtn")){ $("piLoginBtn").disabled = true; $("piLoginBtn").innerHTML = PI_LOGIN_LABEL; }
+      showPiUnavailable(PI_BROWSER_REQUIRED_MSG, "❌ Pi SDK did not load within 5 seconds. " + PI_BROWSER_REQUIRED_MSG);
       return;
     }
     setPiSdkStatus("⏳ Loading Pi SDK… (" + piSdkWaitAttempts + ") please wait.", "loading");
@@ -290,9 +359,11 @@
       Pi.init({ version: "2.0", sandbox: false });
       piInitialized = true;
       clearPiError();
+      hideRetryButton();
+      hideGuestOption();
       setPiSdkStatus("✅ Pi is ready — tap “Sign in with Pi Network” to continue.", "ready");
       var btn = $("piLoginBtn");
-      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; }
+      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; btn.style.display = ""; }
     } catch(e) {
       piInitAttempts++;
       if(piInitAttempts <= PI_INIT_MAX_RETRIES){
@@ -300,10 +371,7 @@
         setTimeout(tryInitPi, 800 * piInitAttempts);
       } else {
         piInitialized = false;
-        setPiSdkStatus("❌ Pi could not start here. Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.", "error");
-        clearPiError();
-        var b2 = $("piLoginBtn");
-        if(b2){ b2.disabled = true; b2.innerHTML = PI_LOGIN_LABEL; }
+        showPiUnavailable(PI_BROWSER_REQUIRED_MSG, "❌ Pi could not start here. " + PI_BROWSER_REQUIRED_MSG);
       }
     }
   }
@@ -371,66 +439,117 @@
   function startShowSequence(){ var duration=getShowTimeSec(currentLevel); $("autoTimer").innerHTML="⏳ MEMORISE — "+duration+" SECONDS"; gameActive=false; updateUISequence(true); var fill=$("timerFill"); fill.style.width="100%"; var startTime=Date.now(); if(timerInterval) clearInterval(timerInterval); timerInterval=setInterval(function(){ var elapsed=(Date.now()-startTime)/1000; var percent=Math.max(0,((duration-elapsed)/duration)*100); fill.style.width=percent+"%"; if(elapsed>=duration){ clearInterval(timerInterval); timerInterval=null; fill.style.width="0%"; updateUISequence(false); gameActive=true; $("autoTimer").innerHTML="🔁 YOUR TURN"; $("statusMsg").innerHTML="👆 TAP THE ANIMALS IN THE SAME ORDER!"; } },40); }
   function updateUISequence(showReal){ var container=$("sequenceDisplay"); container.innerHTML=""; if(!showReal){ for(var i=0;i<secretSeq.length;i++){ var s=document.createElement("span"); s.innerText="❓"; container.appendChild(s); } } else { for(var k=0;k<secretSeq.length;k++){ var s2=document.createElement("span"); var displayText=secretSeq[k].emoji; if(currentLevel>=51 && currentLevel<=100) displayText=secretSeq[k].name; if(currentLevel>=151 && currentLevel<=200) displayText=secretSeq[k].name; if(currentLevel>200) displayText=secretSeq[k].emoji+" "+secretSeq[k].name; s2.innerText=displayText; container.appendChild(s2); } } }
   function createButtons(){ var grid=$("animalsContainer"); grid.innerHTML=""; currentItems.forEach(function(item,idx){ var btn=document.createElement("button"); btn.type="button"; btn.className="animal-btn "+currentStyles[idx].colorClass+" "+currentStyles[idx].sizeClass; var label=item.emoji; if(currentLevel>=51 && currentLevel<=100) label=item.emoji+" "+item.name; else if(currentLevel>=151) label=item.name; btn.innerHTML=escapeHtml(label); btn.setAttribute("aria-label", item.name); btn.onclick=function(){ handleTap(idx); }; grid.appendChild(btn); }); }
-  function handleTap(idx){ if(!gameActive || levelCompleted) return; var selectedId=currentItems[idx].id; playerSeq.push(selectedId); var expected=secretSeq[playerSeq.length-1].itemId; updateProgressUI(); if(selectedId!==expected){ showFeedback("wrong"); gameActive=false; if(timerInterval) clearInterval(timerInterval); $("statusMsg").innerHTML="❌ WRONG! −2 LEVELS"; setTimeout(function(){ currentLevel=Math.max(1,currentLevel-2); saveProgressPi(); loadLevel(currentLevel); },1300); return; } if(playerSeq.length===secretSeq.length){ showFeedback("correct"); levelCompleted=true; gameActive=false; if(timerInterval) clearInterval(timerInterval); playSound("levelup"); regularCelebration(); $("statusMsg").innerHTML="🎉 PERFECT! +1 LEVEL 🎉"; var completedLevel=currentLevel; currentLevel=Math.min(1000, completedLevel+1); saveProgressPi(); setTimeout(function(){ var nextLevel=completedLevel+1; if(nextLevel>1000){ $("statusMsg").innerHTML="🏆 LEGEND! 1000/1000 COMPLETED 🏆"; intenseCelebration(1000); currentLevel=1000; return; } if(nextLevel%10===0){ if(!navigator.onLine){ $("statusMsg").innerHTML="🌐 INTERNET NEEDED TO PROGRESS!"; showInternetModal(); return; } intenseCelebration(nextLevel); } currentLevel=nextLevel; loadLevel(currentLevel); },1500); } else { $("statusMsg").innerHTML="✅ CORRECT — "+playerSeq.length+"/"+secretSeq.length; } }
+  function handleTap(idx){ if(!gameActive || levelCompleted) return; var selectedId=currentItems[idx].id; playerSeq.push(selectedId); var expected=secretSeq[playerSeq.length-1].itemId; updateProgressUI(); if(selectedId!==expected){ showFeedback("wrong"); gameActive=false; if(timerInterval) clearInterval(timerInterval); $("statusMsg").innerHTML="❌ WRONG! −2 LEVELS"; setTimeout(function(){ currentLevel=Math.max(1,currentLevel-2); saveProgressPi(); loadLevel(currentLevel); },1300); return; } if(playerSeq.length===secretSeq.length){ showFeedback("correct"); levelCompleted=true; gameActive=false; if(timerInterval) clearInterval(timerInterval); playSound("levelup"); regularCelebration(); $("statusMsg").innerHTML="🎉 PERFECT! +1 LEVEL 🎉"; var completedLevel=currentLevel; currentLevel=Math.min(1000, completedLevel+1); saveProgressPi(); setTimeout(function(){ var nextLevel=completedLevel+1; if(nextLevel>1000){ $("statusMsg").innerHTML="🏆 LEGEND! 1000/1000 COMPLETED 🏆"; intenseCelebration(1000); currentLevel=1000; return; } if(nextLevel%10===0){ if(!isGuest && !navigator.onLine){ $("statusMsg").innerHTML="🌐 INTERNET NEEDED TO PROGRESS!"; showInternetModal(); return; } intenseCelebration(nextLevel); } currentLevel=nextLevel; loadLevel(currentLevel); },1500); } else { $("statusMsg").innerHTML="✅ CORRECT — "+playerSeq.length+"/"+secretSeq.length; } }
   function updateProgressUI(){ $("inputCounter").innerHTML=playerSeq.length+"/"+secretSeq.length; $("progressFill").style.width=(secretSeq.length ? (playerSeq.length/secretSeq.length)*100 : 0)+"%"; }
   function toggleSoundUI(){ soundOn=!soundOn; $("soundToggle").innerHTML=soundOn?"🔊":"🔇"; $("soundToggle").setAttribute("aria-label", soundOn?"Sound on":"Sound off"); }
   function showInternetModal(){ $("internetModal").style.display="flex"; }
   function hideInternetModal(){ $("internetModal").style.display="none"; }
   function updateGameInternetBadge(){ var b=$("gameInternetBadge"); if(!b) return; b.textContent=navigator.onLine?"🌐 ONLINE":"🌐 OFFLINE"; }
   function updateHomeInternet(){ isOnline=navigator.onLine; var el=$("homeInternetStatus"), txt=$("homeInternetText"); if(!el||!txt) return; if(isOnline){ el.classList.add("online"); el.classList.remove("offline"); txt.innerHTML="✅ ONLINE — READY"; } else { el.classList.add("offline"); el.classList.remove("online"); txt.innerHTML="❌ OFFLINE — INTERNET NEEDED"; } updateGameInternetBadge(); }
-  function startGameWithPi(){ if(!piUser){ showPiError("⚠️ Please sign in with Pi to play!"); return; } if(!navigator.onLine){ showInternetModal(); return; } clearPiError(); $("playerNameDisplay").innerText=piUser.username; currentLevel=loadSavedLevelPi(piUser.uid); $("homeScreen").style.display="none"; $("rulesPopup").style.display="none"; $("gameContainer").style.display="block"; loadLevel(currentLevel); }
-  function showRulesModal(){ if(!piUser){ showPiError("⚠️ Please sign in with Pi to play!"); if($("homeScreen")) $("homeScreen").scrollTop=0; return; } if(!navigator.onLine){ showInternetModal(); return; } clearPiError(); $("rulesPopup").style.display="flex"; }
+  function startGameWithPi(){ if(!piUser){ showPiError("⚠️ Please sign in with Pi to play!"); return; } if(!isGuest && !navigator.onLine){ showInternetModal(); return; } clearPiError(); $("playerNameDisplay").innerText=piUser.username; currentLevel=loadSavedLevelPi(piUser.uid); $("homeScreen").style.display="none"; $("rulesPopup").style.display="none"; $("gameContainer").style.display="block"; loadLevel(currentLevel); }
+  function showRulesModal(){ if(!piUser){ showPiError("⚠️ Please sign in with Pi to play!"); if($("homeScreen")) $("homeScreen").scrollTop=0; return; } if(!isGuest && !navigator.onLine){ showInternetModal(); return; } clearPiError(); $("rulesPopup").style.display="flex"; }
 
-  /* ---------- Pi login handler — never throws, never leaves the button stuck ---------- */
+  /* ---------- Pi login handler — hard 15s timeout, never leaves the button stuck on "Connecting…" ---------- */
+  function authenticateWithTimeout(scopes){
+    return new Promise(function(resolve, reject){
+      var settled = false;
+      var timer = setTimeout(function(){
+        if(settled) return;
+        settled = true;
+        var err = new Error("PI_AUTH_TIMEOUT");
+        err.code = "PI_AUTH_TIMEOUT";
+        reject(err);
+      }, PI_AUTH_TIMEOUT_MS);
+      var authPromise;
+      try {
+        authPromise = Pi.authenticate(scopes, function onIncompletePaymentFound(payment){ /* no payments in this game */ });
+      } catch(e){
+        if(!settled){ settled = true; clearTimeout(timer); reject(e); }
+        return;
+      }
+      /* Pi.authenticate returns a Promise in SDK v2 — handle both promise and thenable */
+      Promise.resolve(authPromise).then(function(auth){
+        if(settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(auth);
+      }).catch(function(e){
+        if(settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
   async function handlePiLogin(){
     var btn = $("piLoginBtn");
+    if(piLoginInProgress) return;
     clearPiError();
 
-    /* 1) SDK not present at all — the exact Pi Browser message, button restored */
+    /* 1) SDK not present at all — Pi Browser required, button restored + Retry + Guest */
     if(typeof Pi === "undefined"){
-      showPiError("Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.");
-      setPiSdkStatus("❌ Pi Browser required — see the message below.", "error");
-      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; }
+      showPiUnavailable(PI_BROWSER_REQUIRED_MSG, "❌ Pi Browser required — see the message below.");
       return;
     }
-    /* 2) SDK present but init has not succeeded yet */
+    /* 2) SDK present but init has not succeeded yet — do not disable forever, offer Retry + Guest */
     if(!piInitialized){
-      showPiError("Pi SDK is not ready yet. Please wait a moment for “Pi is ready”, then try again — or open this game inside the Pi Browser app.");
-      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; }
-      /* One more bounded init attempt in the background */
-      try { initPiSDK(); } catch(e){}
+      showPiUnavailable("Pi SDK is not ready yet. Tap “Retry Pi Login” to try again, or open this game inside the Pi Browser app.", "❌ Pi is not ready yet — tap Retry Pi Login below.");
       return;
     }
     if(typeof Pi.authenticate !== "function"){
-      showPiError("Pi login is not available in this browser. Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.");
-      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; }
+      showPiUnavailable(PI_BROWSER_REQUIRED_MSG, "❌ Pi login is not available in this browser. " + PI_BROWSER_REQUIRED_MSG);
       return;
     }
     if(!navigator.onLine){
       showPiError("You appear to be offline. Connect to the internet, then tap “Sign in with Pi Network” again.");
-      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; }
+      restoreLoginButton();
+      showGuestOption();
       return;
     }
 
-    if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Connecting…"; }
+    piLoginInProgress = true;
+    hideRetryButton();
+    hideGuestOption();
+    if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Connecting..."; }
     try {
       var scopes = ["username"];
-      var auth = await Pi.authenticate(scopes, function onIncompletePaymentFound(payment){ /* no payments in this game */ });
+      var auth = await authenticateWithTimeout(scopes);
       if(auth && auth.user && auth.user.uid){
+        isGuest = false;
         piUser = { uid: auth.user.uid, username: auth.user.username || ("PiUser_" + String(auth.user.uid).slice(0,6)) };
         $("piUserDisplay").style.display = "flex";
         $("piUsernameSpan").innerText = piUser.username;
         if(btn){ btn.style.display = "none"; }
         $("startGameBtn").disabled = false;
         clearPiError();
+        hideRetryButton();
+        hideGuestOption();
         setPiSdkStatus("✅ Signed in as " + piUser.username + " — tap START ADVENTURE!", "ready");
         updateHomeHighscorePi();
       } else {
         throw new Error("No user data was returned by Pi.");
       }
     } catch(e) {
-      showPiError(friendlyPiError(e));
-      if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; btn.style.display = ""; }
+      var isTimeout = (e && (e.code === "PI_AUTH_TIMEOUT" || e.message === "PI_AUTH_TIMEOUT"));
+      if(isTimeout){
+        showPiError(PI_TIMEOUT_MSG);
+        setPiSdkStatus("⏰ Pi login timed out — you can try again or play as Guest.", "error");
+        showRetryButton();
+        showGuestOption();
+      } else {
+        showPiError(friendlyPiError(e));
+        /* Any other login failure also offers Guest so the game stays testable */
+        showGuestOption();
+      }
+      restoreLoginButton();
+    } finally {
+      piLoginInProgress = false;
+      /* Safety net: if we are not successfully logged in, the button must never stay on "Connecting..." */
+      if(!piUser && btn && btn.style.display !== "none"){
+        if(btn.disabled || btn.innerHTML.indexOf("Connecting") !== -1){
+          restoreLoginButton();
+        }
+      }
     }
   }
 
@@ -443,6 +562,8 @@
     window.addEventListener("offline", function(){ updateHomeInternet(); });
 
     $("piLoginBtn").addEventListener("click", handlePiLogin);
+    if($("piRetryBtn")) $("piRetryBtn").addEventListener("click", handlePiRetry);
+    if($("guestBtn")) $("guestBtn").addEventListener("click", playAsGuest);
     $("startGameBtn").addEventListener("click", showRulesModal);
     $("playBtn").addEventListener("click", startGameWithPi);
     $("skipBtn").addEventListener("click", startGameWithPi);
