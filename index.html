@@ -52,6 +52,8 @@
     .pi-login-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: 0 5px 0 #a8a29e; background: linear-gradient(95deg,#cbb79a,#b8a07a); }
     .pi-retry-btn { background: #fff; border: 2px solid #c9854a; color: #8a4a12; padding: 12px 16px; font-weight: 800; border-radius: 70px; width: 100%; min-height: 48px; font-size: 1rem; cursor: pointer; margin-top: 10px; box-shadow: 0 3px 0 #c9854a; }
     .pi-retry-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #c9854a; }
+    .pi-cancel-btn { background: #fff; border: 2px solid #c0392b; color: #8f1d12; padding: 12px 16px; font-weight: 800; border-radius: 70px; width: 100%; min-height: 48px; font-size: 1rem; cursor: pointer; margin-top: 10px; box-shadow: 0 3px 0 #c0392b; }
+    .pi-cancel-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #c0392b; }
     .guest-btn { background: transparent; border: none; color: #7a5a3a; padding: 10px 12px; font-weight: 700; font-size: 0.88rem; cursor: pointer; margin-top: 6px; text-decoration: underline; text-underline-offset: 3px; min-height: 44px; width: 100%; }
     .guest-btn:active { color: #5a3a1a; }
     .pi-sdk-status { font-size: 0.78rem; line-height: 1.45; margin-top: 10px; padding: 9px 12px; border-radius: 14px; background: #f3ead9; border: 1px solid #d9c49a; color: #6a4a1f; min-height: 36px; display: flex; align-items: center; justify-content: center; text-align: center; }
@@ -151,12 +153,13 @@
       <button id="piLoginBtn" class="pi-login-btn" type="button" disabled aria-describedby="piSdkStatus piErrorMsg">⏳ Loading Pi SDK…</button>
       <div id="piSdkStatus" class="pi-sdk-status loading" role="status" aria-live="polite">⏳ Loading Pi SDK… please wait. Login will be enabled when Pi is ready.</div>
       <button id="piRetryBtn" class="pi-retry-btn" type="button" style="display:none;">🔄 Retry Pi Login</button>
-      <button id="guestBtn" class="guest-btn" type="button" style="display:none;">👤 Play as Guest (local only)</button>
+      <button id="piCancelBtn" class="pi-cancel-btn" type="button" style="display:none;">✖ Cancel login</button>
+      <button id="guestBtn" class="guest-btn" type="button">👤 Play as Guest (no Pi login needed)</button>
       <div id="piUserDisplay" style="display:none;" class="pi-username">✅ Logged in as: <span id="piUsernameSpan"></span></div>
     </div>
     <div class="error-msg" id="piErrorMsg" role="alert" aria-live="polite"></div>
     <button class="start-btn" id="startGameBtn" type="button" disabled>🚀 START ADVENTURE</button>
-    <p style="font-size:.78rem;color:#7a5a3a;line-height:1.5;margin:12px 4px 0;">Your progress saves on this device with your Pi username. START unlocks after a successful Pi sign-in.</p>
+    <p style="font-size:.78rem;color:#7a5a3a;line-height:1.5;margin:12px 4px 0;">Your progress saves on this device. START unlocks after Pi sign-in — or tap “Play as Guest” to play right away. If Pi doesn't answer, login stops on its own after 10 seconds.</p>
   </div>
 </div>
 
@@ -212,12 +215,14 @@
   var piSdkWaitAttempts = 0;
   var isGuest = false;
   var piLoginInProgress = false;
+  var piLoginAttemptId = 0;      /* increments on every attempt / cancel, so a late Pi response can never revive a dead attempt */
+  var piLoginCountdown = null;   /* 1s interval that counts the Connecting… label down to the hard timeout */
   var PI_INIT_MAX_RETRIES = 3;
   var PI_SDK_WAIT_MAX = 10; /* 10 × 500ms = 5s max waiting for the SDK script — then a clear Pi Browser error + Retry, never a silent 10s wait */
   var PI_SDK_TIMEOUT_MS = 5000;
-  var PI_AUTH_TIMEOUT_MS = 15000;
+  var PI_AUTH_TIMEOUT_MS = 10000;
   var PI_LOGIN_LABEL = "🔐 Sign in with Pi Network";
-  var PI_TIMEOUT_MSG = "Pi login timed out. Please try again inside the Pi Browser app, and check your internet.";
+  var PI_TIMEOUT_MSG = "Pi login timed out after 10 seconds and was stopped automatically. Please try again inside the Pi Browser app, check your internet, or play as Guest below.";
   var PI_BROWSER_REQUIRED_MSG = "Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.";
 
   var currentLevel = 1, secretSeq = [], playerSeq = [], gameActive = false, levelCompleted = false;
@@ -253,6 +258,9 @@
   function restoreLoginButton(){ resetLoginButton(); }
   function showRetryButton(){ var b = $("piRetryBtn"); if(b) b.style.display = "block"; }
   function hideRetryButton(){ var b = $("piRetryBtn"); if(b) b.style.display = "none"; }
+  function showCancelButton(){ var b = $("piCancelBtn"); if(b) b.style.display = "block"; }
+  function hideCancelButton(){ var b = $("piCancelBtn"); if(b) b.style.display = "none"; }
+  function looksLikePiBrowser(){ try { return /PiBrowser/i.test(navigator.userAgent || ""); } catch(e){ return false; } }
   function showGuestOption(){ var b = $("guestBtn"); if(b) b.style.display = "block"; }
   function hideGuestOption(){ var b = $("guestBtn"); if(b) b.style.display = "none"; }
   function showPiUnavailable(errorMessage, statusMessage){
@@ -277,9 +285,12 @@
   function playAsGuest(){
     isGuest = true;
     piUser = { uid: "guest_local", username: "Guest" };
+    piLoginAttemptId++; /* invalidate any Pi attempt still in flight */
     piLoginInProgress = false;
+    if(piLoginCountdown){ clearInterval(piLoginCountdown); piLoginCountdown = null; }
     clearPiError();
     hideRetryButton();
+    hideCancelButton();
     hideGuestOption();
     var btn = $("piLoginBtn"); if(btn) btn.style.display = "none";
     var retryB = $("piRetryBtn"); if(retryB) retryB.style.display = "none";
@@ -320,7 +331,8 @@
     var btn = $("piLoginBtn");
     if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Loading Pi SDK…"; btn.style.display = ""; }
     hideRetryButton();
-    if(!isRetry) hideGuestOption();
+    hideCancelButton();
+    showGuestOption(); /* Guest is ALWAYS available — the player is never trapped behind Pi login */
     clearPiError();
     setPiSdkStatus("⏳ Loading Pi SDK… please wait. Login will be enabled when Pi is ready.", "loading");
     piSdkWaitAttempts = 0; piInitAttempts = 0;
@@ -334,7 +346,8 @@
   function handlePiRetry(){
     clearPiError();
     hideRetryButton();
-    hideGuestOption();
+    hideCancelButton();
+    showGuestOption();
     initPiSDK(true);
   }
   function waitForPiSdk(){
@@ -360,8 +373,17 @@
       piInitialized = true;
       clearPiError();
       hideRetryButton();
-      hideGuestOption();
-      setPiSdkStatus("✅ Pi is ready — tap “Sign in with Pi Network” to continue.", "ready");
+      hideCancelButton();
+      showGuestOption();
+      if(looksLikePiBrowser()){
+        setPiSdkStatus("✅ Pi is ready — tap “Sign in with Pi Network” to continue.", "ready");
+      } else {
+        /* The SDK script loads and Pi.init() succeeds in ANY browser, but authenticate()
+           needs the Pi Browser app's native bridge — outside it the request is never
+           answered, which is exactly the endless “Connecting…” hang. Warn up front;
+           the attempt itself is still allowed and hard-stops after 10 seconds. */
+        setPiSdkStatus("⚠️ Pi SDK loaded, but this doesn't look like the Pi Browser app — Pi login only completes inside Pi Browser. You can still try (it stops by itself after 10 seconds), or play as Guest below.", "loading");
+      }
       var btn = $("piLoginBtn");
       if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; btn.style.display = ""; }
     } catch(e) {
@@ -449,7 +471,7 @@
   function startGameWithPi(){ if(!piUser){ showPiError("⚠️ Please sign in with Pi to play!"); return; } if(!isGuest && !navigator.onLine){ showInternetModal(); return; } clearPiError(); $("playerNameDisplay").innerText=piUser.username; currentLevel=loadSavedLevelPi(piUser.uid); $("homeScreen").style.display="none"; $("rulesPopup").style.display="none"; $("gameContainer").style.display="block"; loadLevel(currentLevel); }
   function showRulesModal(){ if(!piUser){ showPiError("⚠️ Please sign in with Pi to play!"); if($("homeScreen")) $("homeScreen").scrollTop=0; return; } if(!isGuest && !navigator.onLine){ showInternetModal(); return; } clearPiError(); $("rulesPopup").style.display="flex"; }
 
-  /* ---------- Pi login handler — hard 15s timeout, never leaves the button stuck on "Connecting…" ---------- */
+  /* ---------- Pi login handler — hard 10s timeout with live countdown + Cancel, never leaves the button stuck on "Connecting…" ---------- */
   function authenticateWithTimeout(scopes){
     return new Promise(function(resolve, reject){
       var settled = false;
@@ -481,6 +503,20 @@
       });
     });
   }
+  /* Cancel button: kills the current attempt instantly. The attempt id is bumped, so
+     when the abandoned Pi.authenticate() call eventually settles, its result is ignored
+     and cannot flip the UI back or log the player in behind their back. */
+  function cancelPiLogin(){
+    if(!piLoginInProgress) return;
+    piLoginAttemptId++;
+    piLoginInProgress = false;
+    if(piLoginCountdown){ clearInterval(piLoginCountdown); piLoginCountdown = null; }
+    hideCancelButton();
+    restoreLoginButton();
+    showGuestOption();
+    showPiError("Login cancelled. Tap “Sign in with Pi Network” to try again, or play as Guest below.");
+    setPiSdkStatus("Login cancelled — nothing is stuck. Try again, or play as Guest.", "loading");
+  }
   async function handlePiLogin(){
     var btn = $("piLoginBtn");
     if(piLoginInProgress) return;
@@ -507,13 +543,27 @@
       return;
     }
 
+    /* Start a new attempt. Everything async below checks myAttempt before touching
+       the UI, so a timed-out or cancelled attempt can never leave “Connecting…” up. */
+    var myAttempt = ++piLoginAttemptId;
     piLoginInProgress = true;
     hideRetryButton();
-    hideGuestOption();
-    if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Connecting..."; }
+    showCancelButton();
+    showGuestOption(); /* Guest stays visible the whole time — never a dead end */
+    var secondsLeft = Math.ceil(PI_AUTH_TIMEOUT_MS / 1000);
+    if(btn){ btn.disabled = true; btn.innerHTML = "⏳ Connecting... (" + secondsLeft + "s)"; }
+    if(piLoginCountdown) clearInterval(piLoginCountdown);
+    piLoginCountdown = setInterval(function(){
+      if(myAttempt !== piLoginAttemptId){ clearInterval(piLoginCountdown); piLoginCountdown = null; return; }
+      secondsLeft--;
+      if(secondsLeft <= 0){ clearInterval(piLoginCountdown); piLoginCountdown = null; return; }
+      var b = $("piLoginBtn");
+      if(b && piLoginInProgress) b.innerHTML = "⏳ Connecting... (" + secondsLeft + "s)";
+    }, 1000);
     try {
       var scopes = ["username"];
       var auth = await authenticateWithTimeout(scopes);
+      if(myAttempt !== piLoginAttemptId) return; /* cancelled / superseded — ignore this late answer */
       if(auth && auth.user && auth.user.uid){
         isGuest = false;
         piUser = { uid: auth.user.uid, username: auth.user.username || ("PiUser_" + String(auth.user.uid).slice(0,6)) };
@@ -523,6 +573,7 @@
         $("startGameBtn").disabled = false;
         clearPiError();
         hideRetryButton();
+        hideCancelButton();
         hideGuestOption();
         setPiSdkStatus("✅ Signed in as " + piUser.username + " — tap START ADVENTURE!", "ready");
         updateHomeHighscorePi();
@@ -530,6 +581,7 @@
         throw new Error("No user data was returned by Pi.");
       }
     } catch(e) {
+      if(myAttempt !== piLoginAttemptId) return; /* cancelled — cancelPiLogin already restored the UI */
       var isTimeout = (e && (e.code === "PI_AUTH_TIMEOUT" || e.message === "PI_AUTH_TIMEOUT"));
       if(isTimeout){
         showPiError(PI_TIMEOUT_MSG);
@@ -543,11 +595,15 @@
       }
       restoreLoginButton();
     } finally {
-      piLoginInProgress = false;
-      /* Safety net: if we are not successfully logged in, the button must never stay on "Connecting..." */
-      if(!piUser && btn && btn.style.display !== "none"){
-        if(btn.disabled || btn.innerHTML.indexOf("Connecting") !== -1){
-          restoreLoginButton();
+      if(myAttempt === piLoginAttemptId){
+        piLoginInProgress = false;
+        if(piLoginCountdown){ clearInterval(piLoginCountdown); piLoginCountdown = null; }
+        hideCancelButton();
+        /* Safety net: if we are not successfully logged in, the button must never stay on "Connecting..." */
+        if(!piUser && btn && btn.style.display !== "none"){
+          if(btn.disabled || btn.innerHTML.indexOf("Connecting") !== -1){
+            restoreLoginButton();
+          }
         }
       }
     }
@@ -563,6 +619,7 @@
 
     $("piLoginBtn").addEventListener("click", handlePiLogin);
     if($("piRetryBtn")) $("piRetryBtn").addEventListener("click", handlePiRetry);
+    if($("piCancelBtn")) $("piCancelBtn").addEventListener("click", cancelPiLogin);
     if($("guestBtn")) $("guestBtn").addEventListener("click", playAsGuest);
     $("startGameBtn").addEventListener("click", showRulesModal);
     $("playBtn").addEventListener("click", startGameWithPi);
