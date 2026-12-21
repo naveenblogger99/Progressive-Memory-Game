@@ -159,7 +159,7 @@
     </div>
     <div class="error-msg" id="piErrorMsg" role="alert" aria-live="polite"></div>
     <button class="start-btn" id="startGameBtn" type="button" disabled>🚀 START ADVENTURE</button>
-    <p style="font-size:.78rem;color:#7a5a3a;line-height:1.5;margin:12px 4px 0;">Your progress saves on this device. START unlocks after Pi sign-in — or tap “Play as Guest” to play right away. If Pi doesn't answer, login stops on its own after 10 seconds.</p>
+    <p style="font-size:.78rem;color:#7a5a3a;line-height:1.5;margin:12px 4px 0;">Your progress saves on this device. START unlocks after Pi sign-in — or tap “Play as Guest” to play right away. If Pi doesn't answer, login stops on its own after 60 seconds.</p>
   </div>
 </div>
 
@@ -220,9 +220,9 @@
   var PI_INIT_MAX_RETRIES = 3;
   var PI_SDK_WAIT_MAX = 10; /* 10 × 500ms = 5s max waiting for the SDK script — then a clear Pi Browser error + Retry, never a silent 10s wait */
   var PI_SDK_TIMEOUT_MS = 5000;
-  var PI_AUTH_TIMEOUT_MS = 10000;
+  var PI_AUTH_TIMEOUT_MS = 60000;
   var PI_LOGIN_LABEL = "🔐 Sign in with Pi Network";
-  var PI_TIMEOUT_MSG = "Pi login timed out after 10 seconds and was stopped automatically. Please try again inside the Pi Browser app, check your internet, or play as Guest below.";
+  var PI_TIMEOUT_MSG = "Pi login timed out after 60 seconds and was stopped automatically. Please try again inside the Pi Browser app, check your internet, or play as Guest below.";
   var PI_BROWSER_REQUIRED_MSG = "Please open this game inside the Pi Browser app. Pi login only works in Pi Browser.";
 
   var currentLevel = 1, secretSeq = [], playerSeq = [], gameActive = false, levelCompleted = false;
@@ -381,8 +381,8 @@
         /* The SDK script loads and Pi.init() succeeds in ANY browser, but authenticate()
            needs the Pi Browser app's native bridge — outside it the request is never
            answered, which is exactly the endless “Connecting…” hang. Warn up front;
-           the attempt itself is still allowed and hard-stops after 10 seconds. */
-        setPiSdkStatus("⚠️ Pi SDK loaded, but this doesn't look like the Pi Browser app — Pi login only completes inside Pi Browser. You can still try (it stops by itself after 10 seconds), or play as Guest below.", "loading");
+           the attempt itself is still allowed and hard-stops after 60 seconds. */
+        setPiSdkStatus("⚠️ Pi SDK loaded, but this doesn't look like the Pi Browser app — Pi login only completes inside Pi Browser. You can still try (it stops by itself after 60 seconds), or play as Guest below.", "loading");
       }
       var btn = $("piLoginBtn");
       if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; btn.style.display = ""; }
@@ -631,6 +631,35 @@
       else { $("internetModalMsg").textContent="Still offline — please connect to WiFi or mobile data and tap again."; }
     });
   });
+</script>
+
+<div id="piDebug" style="position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;background:#111;color:#0f0;font:12px monospace;padding:10px;border-radius:8px;max-height:38vh;overflow:auto;white-space:pre-wrap"></div>
+<script>
+(function(){
+ var box=document.getElementById('piDebug'); var t0=Date.now();
+ function log(m){ box.textContent += '['+Math.round((Date.now()-t0)/1000)+'s] '+m+'\n'; box.scrollTop=box.scrollHeight; }
+ log('TEST v5 - 21 Dec - screenshot bhejna hai to ye green box dikhna chahiye');
+ log('Site: '+location.origin);
+ log('Pi Browser jaisa lagta hai: '+(/PiBrowser|Pi Browser/i.test(navigator.userAgent)?'HAAN':'NAHI'));
+ log('Browser: '+navigator.userAgent.slice(0,120));
+ var wrapped=false, tries=0;
+ var iv=setInterval(function(){
+   tries++;
+   if(typeof Pi!=='undefined' && Pi && !wrapped){
+     wrapped=true; log('Pi SDK load ho gaya');
+     try{
+       var origAuth=Pi.authenticate.bind(Pi);
+       Pi.authenticate=function(scopes,cb){ log('Login call gaya Pi ko, permission: '+JSON.stringify(scopes)+' - ab Pi ka jawab wait karo, 60 sec tak');
+         var p=origAuth(scopes,cb);
+         if(p&&p.then){ p.then(function(r){ log('Pi ne JAWAB diya: login OK, user='+(r&&r.user&&r.user.username?r.user.username:'?')); },function(e){ log('Pi ne ERROR diya: '+((e&&(e.message||e.code))||JSON.stringify(e))); }); }
+         return p; };
+       log('Debug hook lag gaya');
+     }catch(e){ log('Debug hook nahi laga: '+e.message); }
+     clearInterval(iv);
+   } else if(tries>20){ log('Pi SDK 10 sec mein load NAHI hua'); clearInterval(iv); }
+ },500);
+ window.addEventListener('error',function(e){ log('Page error: '+e.message); });
+})();
 </script>
 </body>
 </html>
