@@ -397,7 +397,7 @@
       debugLog("Pi.init ERROR/timeout: "+((e && e.message) || e));
       if(e && e.message === "PI_INIT_TIMEOUT_20S"){
         piInitialized = false; window.__piPageDead = true;
-        showPiUnavailable("Pi ne init ka jawab 20 second mein nahi diya. Page poori tarah band karke Pi Browser dobara kholo, phir naya page kholo. Isi page par dobara login mat dabao.", "❌ Pi init atka hai - green box ka screenshot bhejo.");
+        showPiUnavailable("Pi ne init ka jawab 20 second mein nahi diya. Page poori tarah band karke Pi Browser dobara kholo, phir naya page kholo. Isi page par dobara login mat dabao.", "❌ Pi init atka hai - page band karke Pi Browser dobara kholo, phir https://odysseymemory.in se game kholo.");
         var b0 = $("piLoginBtn"); if(b0){ b0.disabled = true; b0.innerHTML = "Pi init atka - page band karke naya kholo"; }
         return;
       }
