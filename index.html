@@ -649,33 +649,5 @@
   });
 </script>
 
-<div id="piDebug" style="position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;background:#111;color:#0f0;font:12px monospace;padding:10px;border-radius:8px;max-height:38vh;overflow:auto;white-space:pre-wrap"></div>
-<script>
-(function(){
- var box=document.getElementById('piDebug'); var t0=Date.now();
- function log(m){ box.textContent += '['+Math.round((Date.now()-t0)/1000)+'s] '+m+'\n'; box.scrollTop=box.scrollHeight; }
- log('TEST v7 - 21 Dec - screenshot bhejna hai to ye green box dikhna chahiye');
- log('Site: '+location.origin);
- log('Pi Browser jaisa lagta hai: '+(/PiBrowser|Pi Browser/i.test(navigator.userAgent)?'HAAN':'NAHI'));
- log('Browser: '+navigator.userAgent.slice(0,120));
- var wrapped=false, tries=0;
- var iv=setInterval(function(){
-   tries++;
-   if(typeof Pi!=='undefined' && Pi && !wrapped){
-     wrapped=true; log('Pi SDK load ho gaya');
-     try{
-       var origAuth=Pi.authenticate.bind(Pi);
-       Pi.authenticate=function(scopes,cb){ log('Login call gaya Pi ko, permission: '+JSON.stringify(scopes)+' - ab Pi ka jawab wait karo, 60 sec tak');
-         var p=origAuth(scopes,cb);
-         if(p&&p.then){ p.then(function(r){ log('Pi ne JAWAB diya: login OK, user='+(r&&r.user&&r.user.username?r.user.username:'?')); },function(e){ log('Pi ne ERROR diya: '+((e&&(e.message||e.code))||JSON.stringify(e))); }); }
-         return p; };
-       log('Debug hook lag gaya');
-     }catch(e){ log('Debug hook nahi laga: '+e.message); }
-     clearInterval(iv);
-   } else if(tries>20){ log('Pi SDK 10 sec mein load NAHI hua'); clearInterval(iv); }
- },500);
- window.addEventListener('error',function(e){ log('Page error: '+e.message); });
-})();
-</script>
 </body>
 </html>
