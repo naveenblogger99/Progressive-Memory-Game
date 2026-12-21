@@ -261,6 +261,8 @@
   function showCancelButton(){ var b = $("piCancelBtn"); if(b) b.style.display = "block"; }
   function hideCancelButton(){ var b = $("piCancelBtn"); if(b) b.style.display = "none"; }
   function looksLikePiBrowser(){ try { return /PiBrowser/i.test(navigator.userAgent || ""); } catch(e){ return false; } }
+  var __dbgT0 = Date.now();
+  function debugLog(m){ try{ var box=document.getElementById("piDebug"); if(box){ box.textContent += "["+Math.round((Date.now()-__dbgT0)/1000)+"s] "+m+"\n"; box.scrollTop=box.scrollHeight; } }catch(e){} }
   function showGuestOption(){ var b = $("guestBtn"); if(b) b.style.display = "block"; }
   function hideGuestOption(){ var b = $("guestBtn"); if(b) b.style.display = "none"; }
   function showPiUnavailable(errorMessage, statusMessage){
@@ -367,9 +369,14 @@
     setPiSdkStatus("⏳ Loading Pi SDK… (" + piSdkWaitAttempts + ") please wait.", "loading");
     setTimeout(waitForPiSdk, 500);
   }
-  function tryInitPi(){
+  async function tryInitPi(){
     try {
-      Pi.init({ version: "2.0", sandbox: false });
+      debugLog("Pi.init call gaya - jawab wait karo");
+      await Promise.race([
+        Pi.init({ version: "2.0", sandbox: false }),
+        new Promise(function(_, reject){ setTimeout(function(){ reject(new Error("PI_INIT_TIMEOUT_20S")); }, 20000); })
+      ]);
+      debugLog("Pi.init ka JAWAB aa gaya - init OK");
       piInitialized = true;
       clearPiError();
       hideRetryButton();
@@ -387,6 +394,13 @@
       var btn = $("piLoginBtn");
       if(btn){ btn.disabled = false; btn.innerHTML = PI_LOGIN_LABEL; btn.style.display = ""; }
     } catch(e) {
+      debugLog("Pi.init ERROR/timeout: "+((e && e.message) || e));
+      if(e && e.message === "PI_INIT_TIMEOUT_20S"){
+        piInitialized = false; window.__piPageDead = true;
+        showPiUnavailable("Pi ne init ka jawab 20 second mein nahi diya. Page poori tarah band karke Pi Browser dobara kholo, phir naya page kholo. Isi page par dobara login mat dabao.", "❌ Pi init atka hai - green box ka screenshot bhejo.");
+        var b0 = $("piLoginBtn"); if(b0){ b0.disabled = true; b0.innerHTML = "Pi init atka - page band karke naya kholo"; }
+        return;
+      }
       piInitAttempts++;
       if(piInitAttempts <= PI_INIT_MAX_RETRIES){
         setPiSdkStatus("⏳ Pi is starting… retry " + piInitAttempts + " of " + PI_INIT_MAX_RETRIES + ".", "loading");
@@ -584,7 +598,8 @@
       if(myAttempt !== piLoginAttemptId) return; /* cancelled — cancelPiLogin already restored the UI */
       var isTimeout = (e && (e.code === "PI_AUTH_TIMEOUT" || e.message === "PI_AUTH_TIMEOUT"));
       if(isTimeout){
-        showPiError(PI_TIMEOUT_MSG);
+        window.__piPageDead = true; debugLog("Login timeout - isi page par dobara login MAT dabao, page band karke naya kholo");
+        showPiError(PI_TIMEOUT_MSG + " Isi page par dobara login mat dabao - page band karke naya page kholo.");
         setPiSdkStatus("⏰ Pi login timed out — you can try again or play as Guest.", "error");
         showRetryButton();
         showGuestOption();
@@ -594,13 +609,14 @@
         showGuestOption();
       }
       restoreLoginButton();
+      if(isTimeout){ var bt = $("piLoginBtn"); if(bt){ bt.disabled = true; bt.innerHTML = "Page band karke naya kholo"; } hideRetryButton(); }
     } finally {
       if(myAttempt === piLoginAttemptId){
         piLoginInProgress = false;
         if(piLoginCountdown){ clearInterval(piLoginCountdown); piLoginCountdown = null; }
         hideCancelButton();
         /* Safety net: if we are not successfully logged in, the button must never stay on "Connecting..." */
-        if(!piUser && btn && btn.style.display !== "none"){
+        if(!piUser && !window.__piPageDead && btn && btn.style.display !== "none"){
           if(btn.disabled || btn.innerHTML.indexOf("Connecting") !== -1){
             restoreLoginButton();
           }
@@ -638,7 +654,7 @@
 (function(){
  var box=document.getElementById('piDebug'); var t0=Date.now();
  function log(m){ box.textContent += '['+Math.round((Date.now()-t0)/1000)+'s] '+m+'\n'; box.scrollTop=box.scrollHeight; }
- log('TEST v5 - 21 Dec - screenshot bhejna hai to ye green box dikhna chahiye');
+ log('TEST v7 - 21 Dec - screenshot bhejna hai to ye green box dikhna chahiye');
  log('Site: '+location.origin);
  log('Pi Browser jaisa lagta hai: '+(/PiBrowser|Pi Browser/i.test(navigator.userAgent)?'HAAN':'NAHI'));
  log('Browser: '+navigator.userAgent.slice(0,120));
